@@ -726,7 +726,7 @@ Proof.
   destruct ((region_bytes (sv_arrs v n)) !! (offset_to_key (repr i)))
     as [c |] eqn:E; [| exists 0%Z; reflexivity].
   destruct c as [b [w sg] | |]; try (exists 0%Z; reflexivity).
-  destruct w, sg; cbn [crinttype_eqb crwidth_eqb Bool.eqb];
+  destruct w, sg; cbn [crinttype_eqb crwidth_eqb bool_eqb];
     try (exists 0%Z; reflexivity).
   exists (unsigned b); reflexivity.
 Qed.
@@ -1129,7 +1129,7 @@ Proof.
   intros t v tv Ht. unfold is_int_tag, c_two, c_ten.
   cbn [eval_smt_bool].
   rewrite Ht, !cw_eval. unfold CrVal.ltb, u64.
-  cbn [crinttype_eqb crwidth_eqb it_width it_signed Bool.eqb].
+  cbn [crinttype_eqb crwidth_eqb it_width it_signed bool_eqb].
   rewrite !andb_true_l, !ltu64_spec.
   rewrite (unsigned_repr64 2) by (split; [lia | vm_compute; reflexivity]).
   rewrite (unsigned_repr64 10) by (split; [lia | vm_compute; reflexivity]).
@@ -2189,7 +2189,7 @@ Proof.
     + unfold_mk. cbn [eval_smt_arith]. rewrite !Hti.
       destruct ty as [w sg]; destruct sg, w;
         cbn [crinttype_eqb crwidth_eqb it_width it_signed
-             u8 u16 u32 u64 s8 s16 s32 s64 Bool.eqb];
+             u8 u16 u32 u64 s8 s16 s32 s64 bool_eqb];
         [ exact (eval_cmask s8 _ v _ Hnv)
         | exact (eval_cmask s16 _ v _ Hnv)
         | exact (eval_cmask s32 _ v _ Hnv)

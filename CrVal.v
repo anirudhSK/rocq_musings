@@ -34,9 +34,18 @@ Definition width_bits (w : CrWidth) : Z :=
 
 Definition crwidth_eqb (a b : CrWidth) : bool :=
   match a, b with W8,W8 | W16,W16 | W32,W32 | W64,W64 => true | _,_ => false end.
+(* A local boolean equality.  [Bool.eqb] extracts as a bare [eqb] inside
+   CrVal.ml, where the name [eqb] already belongs to [CrVal.eqb] below,
+   so the OCaml build fails.  A new name removes the clash. *)
+Definition bool_eqb (a b : bool) : bool :=
+  match a, b with
+  | true, true | false, false => true
+  | _, _ => false
+  end.
+
 Definition crinttype_eqb (a b : CrIntType) : bool :=
   crwidth_eqb (it_width a) (it_width b) &&
-  Bool.eqb (it_signed a) (it_signed b).
+  bool_eqb (it_signed a) (it_signed b).
 
 (* A value is uniform 64-bit storage [val] tagged with its integer type [ity].
    Operations require their operands to already carry the matching type and
