@@ -564,7 +564,8 @@ let%expect_test "mem_oob_mb_store_load: extent1 = 5, and the run rejects" =
    of the region.  This is also the only test that exercises a load whose
    result is a genuine value rather than an ErrorVal from an unwritten cell. *)
 let%expect_test "mem_load0: a seeded cell reads back" =
-  report (run_mem "mem_load0" [0x2A] (Shim.set_net_mem_cell 1 0 CrVal.W8 0x7F));
+  report (run_mem "mem_load0" [0x2A]
+            (Shim.set_net_mem_cell 1 0 CrVal.u8 0x7F));
   [%expect {|
     [127] 8b
     mem1=[127, 0, 0, 0]
@@ -575,7 +576,8 @@ let%expect_test "mem_load0: a seeded cell reads back" =
    happens.  Compare [mem_store_load] above, where the order is reversed and
    the byte does come out. *)
 let%expect_test "mem_ib_load_store: load-then-store sees the old cell" =
-  report (run_mem "mem_ib_load_store" [0x2A] (Shim.set_net_mem_cell 1 2 CrVal.W8 0x11));
+  report (run_mem "mem_ib_load_store" [0x2A]
+            (Shim.set_net_mem_cell 1 2 CrVal.u8 0x11));
   [%expect {|
     [17] 8b
     mem1=[0, 0, 42, 0]
@@ -687,14 +689,14 @@ let bpf_prog f = Shim.load_general_program f
 (* data = 0, data_end = 24: 24 bytes of packet, enough for the check to pass. *)
 let seed_ctx gcs =
   gcs
-  |> Shim.set_net_mem_cell 1 0 CrVal.W32 0
-  |> Shim.set_net_mem_cell 1 4 CrVal.W32 24
+  |> Shim.set_net_mem_cell 1 0 CrVal.u32 0
+  |> Shim.set_net_mem_cell 1 4 CrVal.u32 24
 
 (* The ethertype the program loads is byte 13 shifted up over byte 12. *)
 let seed_ethertype hi lo gcs =
   gcs
-  |> Shim.set_net_mem_cell 2 12 CrVal.W8 lo
-  |> Shim.set_net_mem_cell 2 13 CrVal.W8 hi
+  |> Shim.set_net_mem_cell 2 12 CrVal.u8 lo
+  |> Shim.set_net_mem_cell 2 13 CrVal.u8 hi
 
 let run_bpf name f seed = run_named_prog name (bpf_prog f) seed
 
@@ -744,8 +746,8 @@ let%expect_test "bpf: a short packet is aborted before any packet read" =
   report_bpf (run_bpf "bpf_O2" "../test/bpf_O2.ir"
                 (fun gcs ->
                    gcs
-                   |> Shim.set_net_mem_cell 1 0 CrVal.W32 0
-                   |> Shim.set_net_mem_cell 1 4 CrVal.W32 8));
+                   |> Shim.set_net_mem_cell 1 0 CrVal.u32 0
+                   |> Shim.set_net_mem_cell 1 4 CrVal.u32 8));
   [%expect {|
     [0, 0, 0, 0] 32b
     mem2=[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -871,10 +873,10 @@ let map_value slot = 20 + 8 * slot
 let seed_map ?(slot = 0) ?tag key present value gcs =
   let tag = match tag with Some t -> t | None -> key in
   gcs
-  |> Shim.set_net_mem_cell 1 12 CrVal.W32 key
-  |> Shim.set_net_mem_cell 10 (map_presence slot) CrVal.W8 present
-  |> Shim.set_net_mem_cell 10 (map_tag slot) CrVal.W32 tag
-  |> Shim.set_net_mem_cell 10 (map_value slot) CrVal.W64 value
+  |> Shim.set_net_mem_cell 1 12 CrVal.u32 key
+  |> Shim.set_net_mem_cell 10 (map_presence slot) CrVal.u8 present
+  |> Shim.set_net_mem_cell 10 (map_tag slot) CrVal.u32 tag
+  |> Shim.set_net_mem_cell 10 (map_value slot) CrVal.u64 value
 
 let run_map ?slot ?tag key present value =
   let gcs = run_named_prog "bpf_map_ref" (bpf_prog map_prog)
@@ -936,7 +938,7 @@ let%expect_test "bpf map: keys 2 and 6 no longer share an entry" =
 let run_vlan tci =
   Shim.print_net_output
     (run_named_prog "vlan_filter" (bpf_prog "../test/bpf_vlan_filter.ir")
-       (Shim.set_net_mem_cell 1 24 CrVal.W32 tci))
+       (Shim.set_net_mem_cell 1 24 CrVal.u32 tci))
 
 let%expect_test "vlan_filter: VLAN 2 is accepted" =
   run_vlan 2; [%expect {| [255, 255, 255, 255] 32b |}]
@@ -970,11 +972,11 @@ let pkt_bytes = [0x00;0x11;0x22;0x33;0x44;0x55;0x66;0x77;
 let run_pkt_load mark =
   let seed gcs =
     let g = Stdlib.List.fold_left
-              (fun g (i, v) -> Shim.set_net_mem_cell 2 i CrVal.W8 v g)
+              (fun g (i, v) -> Shim.set_net_mem_cell 2 i CrVal.u8 v g)
               gcs (Stdlib.List.mapi (fun i v -> (i, v)) pkt_bytes) in
-    g |> Shim.set_net_mem_cell 1 8 CrVal.W32 mark        (* skb->mark    *)
-      |> Shim.set_net_mem_cell 1 48 CrVal.W32 2          (* skb->cb[0]   *)
-      |> Shim.set_net_mem_cell 1 68 CrVal.W32 0x01020304 (* skb->hash    *)
+    g |> Shim.set_net_mem_cell 1 8 CrVal.u32 mark        (* skb->mark    *)
+      |> Shim.set_net_mem_cell 1 48 CrVal.u32 2          (* skb->cb[0]   *)
+      |> Shim.set_net_mem_cell 1 68 CrVal.u32 0x01020304 (* skb->hash    *)
   in
   Shim.print_net_output
     (run_named_prog "pkt_load" (bpf_prog "../test/bpf_pkt_load.ir") seed)
@@ -1009,16 +1011,18 @@ let%expect_test "pkt_load: BPF_END swaps 32 bits" =
 let run_sur_filter ~saddr ~daddr ~drop_saddr ~drop_daddr =
   let put_be32 off v g =
     Stdlib.List.fold_left (fun g (i, sh) ->
-        Shim.set_net_mem_cell 2 (off + i) CrVal.W8 ((v lsr sh) land 0xff) g)
+        Shim.set_net_mem_cell 2 (off + i) CrVal.u8 ((v lsr sh) land 0xff) g)
       g [(0,24);(1,16);(2,8);(3,0)] in
   let seed gcs =
     gcs
-    |> Shim.set_net_mem_cell 2 12 CrVal.W8 0x08     (* h_proto = ETH_P_IP *)
-    |> Shim.set_net_mem_cell 2 13 CrVal.W8 0x00
+    |> Shim.set_net_mem_cell 2 12 CrVal.u8 0x08     (* h_proto = ETH_P_IP *)
+    |> Shim.set_net_mem_cell 2 13 CrVal.u8 0x00
     |> put_be32 26 saddr
     |> put_be32 30 daddr
-    |> Shim.set_net_mem_cell 10 (saddr mod 4) CrVal.W8 (if drop_saddr then 1 else 0)
-    |> Shim.set_net_mem_cell 10 (daddr mod 4) CrVal.W8 (if drop_daddr then 1 else 0)
+    |> Shim.set_net_mem_cell 10 (saddr mod 4) CrVal.u8
+         (if drop_saddr then 1 else 0)
+    |> Shim.set_net_mem_cell 10 (daddr mod 4) CrVal.u8
+         (if drop_daddr then 1 else 0)
   in
   Shim.print_net_output
     (run_named_prog "sur_filter" (bpf_prog "../test/bpf_sur_filter.ir") seed)
@@ -1104,10 +1108,10 @@ let%expect_test "map update: a presence byte that is not 1 counts as a miss" =
 let run_pktcntr ~flag_present ~flag ~cntr_present ~cntr =
   let seed gcs =
     gcs
-    |> Shim.set_net_mem_cell 11 0 CrVal.W8  (if flag_present then 1 else 0)
-    |> Shim.set_net_mem_cell 11 2 CrVal.W32 flag
-    |> Shim.set_net_mem_cell 10 0 CrVal.W8  (if cntr_present then 1 else 0)
-    |> Shim.set_net_mem_cell 10 4 CrVal.W64 cntr
+    |> Shim.set_net_mem_cell 11 0 CrVal.u8  (if flag_present then 1 else 0)
+    |> Shim.set_net_mem_cell 11 2 CrVal.u32 flag
+    |> Shim.set_net_mem_cell 10 0 CrVal.u8  (if cntr_present then 1 else 0)
+    |> Shim.set_net_mem_cell 10 4 CrVal.u64 cntr
   in
   let gcs = run_named_prog "xdp_pktcntr"
               (bpf_prog "../test/bpf_xdp_pktcntr.ir") seed in

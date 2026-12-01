@@ -70,7 +70,8 @@ let measure (e : SmtExpr.coq_SmtBoolExpr) : int * int * int =
         | SmtExpr.SmtBoolNot e -> node [b e]
         | SmtExpr.SmtBoolAnd (e1, e2) | SmtExpr.SmtBoolOr (e1, e2) ->
           node [b e1; b e2]
-        | SmtExpr.SmtBoolEq (e1, e2) | SmtExpr.SmtBoolLt (e1, e2) ->
+        | SmtExpr.SmtBoolEq (e1, e2) | SmtExpr.SmtBoolLt (e1, e2)
+        | SmtExpr.SmtBoolSLt (_, e1, e2) ->
           node [a e1; a e2]
         | SmtExpr.SmtArrEq (_, a1, a2) -> node [r a1; r a2]
       in
@@ -93,9 +94,10 @@ let measure (e : SmtExpr.coq_SmtBoolExpr) : int * int * int =
         | SmtExpr.SmtBitAdd (_, e1, e2) | SmtExpr.SmtBitSub (_, e1, e2)
         | SmtExpr.SmtBitAnd (_, e1, e2) | SmtExpr.SmtBitOr (_, e1, e2)
         | SmtExpr.SmtBitXor (_, e1, e2) | SmtExpr.SmtBitMul (_, e1, e2)
-        | SmtExpr.SmtBitDiv (_, e1, e2) | SmtExpr.SmtBitMod (_, e1, e2) ->
+        | SmtExpr.SmtBitDiv (_, e1, e2) | SmtExpr.SmtBitMod (_, e1, e2)
+        | SmtExpr.SmtBitSDiv (_, e1, e2) | SmtExpr.SmtBitSRem (_, e1, e2) ->
           node [a e1; a e2]
-        | SmtExpr.SmtBitNot e -> node [a e]
+        | SmtExpr.SmtBitNot e | SmtExpr.SmtSignExt (_, e) -> node [a e]
         | SmtExpr.SmtArrSel (ar, i) -> node [r ar; a i]
         | SmtExpr.SmtCellVal (ar, i) | SmtExpr.SmtCellTag (ar, i) ->
           node [r ar; a i]

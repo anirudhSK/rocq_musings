@@ -496,7 +496,8 @@ let find_modprog (name : Stdlib.String.t) =
    printing on demand, from [EqCheck], where a human is going to read it. *)
 
 let crwidth_bits (t : CrVal.coq_CrIntType) : int =
-  match t with CrVal.W8 -> 8 | CrVal.W16 -> 16 | CrVal.W32 -> 32 | CrVal.W64 -> 64
+  match t.CrVal.it_width with
+  | CrVal.W8 -> 8 | CrVal.W16 -> 16 | CrVal.W32 -> 32 | CrVal.W64 -> 64
 
 (* One region's cells over its declared length.  "-" is [UninitVal] and "err"
    is [ErrorVal] -- both are ordinary contents, not failures: [byte_of_val]
