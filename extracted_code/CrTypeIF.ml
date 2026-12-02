@@ -91,7 +91,30 @@ include CrVal
 type coq_CrWidth = [%import: CrVal.coq_CrWidth]
 [@@deriving sexp]
 type coq_CrIntType = [%import: CrVal.coq_CrIntType]
-[@@deriving sexp]
+(* Hand-written, not derived.  A derived converter writes the record as
+   ((it_width W8) (it_signed Coq_false)), which breaks every old .ir
+   file and both front ends.  Keep one atom per type instead: the old
+   tokens W8..W64 stay unsigned, and S8..S64 are the signed types. *)
+let coq_CrIntType_of_sexp (s : Sexplib.Sexp.t) : coq_CrIntType =
+  match s with
+  | Sexplib.Sexp.Atom "W8" -> CrVal.u8
+  | Sexplib.Sexp.Atom "W16" -> CrVal.u16
+  | Sexplib.Sexp.Atom "W32" -> CrVal.u32
+  | Sexplib.Sexp.Atom "W64" -> CrVal.u64
+  | Sexplib.Sexp.Atom "S8" -> CrVal.s8
+  | Sexplib.Sexp.Atom "S16" -> CrVal.s16
+  | Sexplib.Sexp.Atom "S32" -> CrVal.s32
+  | Sexplib.Sexp.Atom "S64" -> CrVal.s64
+  | _ ->
+    Sexplib.Conv.of_sexp_error
+      "CrTypeIF.coq_CrIntType_of_sexp: expected W8..W64 or S8..S64" s
+let sexp_of_coq_CrIntType (t : coq_CrIntType) : Sexplib.Sexp.t =
+  let sign =
+    match t.it_signed with Datatypes.Coq_true -> "S" | _ -> "W" in
+  let bits =
+    match t.it_width with
+    | W8 -> "8" | W16 -> "16" | W32 -> "32" | W64 -> "64" in
+  Sexplib.Sexp.Atom (sign ^ bits)
 type coq_CrVal = [%import: CrVal.coq_CrVal]
 [@@deriving sexp]
 end

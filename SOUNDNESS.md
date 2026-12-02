@@ -85,9 +85,9 @@ Two things about the proof are worth knowing, because they are what a change to
 
 **The induction carries more than the statement says.** `compile_correct` concludes that
 the two halves are words; the induction (`reps`) concludes that the TAG half is one of the
-six tags, `0..5`. That is load-bearing rather than tidy: `mk_cell` sends every tag outside
-`1..5` to `ErrorVal`, so without the bound two *different* tags could stand for the same
-`CrVal` — and the compiled `SmtBoolEq`, which decides `CrVal.eqb` by comparing tags, would
+ten tags, `0..9` (see "Signed integers" below). That is load-bearing rather than tidy:
+`mk_cell` sends every tag outside `1..9` to `ErrorVal`, so without the bound two
+*different* tags could stand for the same `CrVal` — and the compiled `SmtBoolEq`, which decides `CrVal.eqb` by comparing tags, would
 answer `false` where `eqb` answers `true`. Every case that builds a tag has to land in
 range; the ones that pass a tag through (`SmtBitNot`) or read one (`SmtArrSel`, via
 `CrVal.tag_of`) get it from the invariant.
@@ -133,6 +133,35 @@ checks it and refuses the query otherwise.
 model against `eval_smt_bool` of the **original** term — are no longer the guard on
 `compile_bool` itself, which is proved. They now test what is left: the lowering, and
 `solve`'s own plumbing around it. Keep them for that.
+
+### Signed integers
+
+`CrIntType` is a record of a width and a signedness flag (`it_width`, `it_signed`). The
+tag encoding is:
+
+```
+0 = ErrorVal   1 = UninitVal   2..5 = u8/u16/u32/u64   6..9 = s8/s16/s32/s64
+```
+
+`CrVal.tag_of`, `SmtCompile.tag_z` and `Z3Solver.ty_tag` must agree on this table. Ten
+tags need four bits, so `Z3Solver.tag_bits` is 4. With three bits a stored `s64` (tag 9)
+is cut to tag 1 and reads back as `UninitVal`; the witness test "a store makes every
+integer a byte" fails in that case.
+
+`to_cell` sends an `IntVal` of any type to `u8`, so `pack_cell` maps every tag in `2..9`
+to 2.
+
+The signed core nodes (`SmtBoolSLt`, `SmtBitSDiv`, `SmtBitSRem`, `SmtSignExt`) read each
+operand as `signed_at ty`: keep the low bits of `ty`, then sign-extend to 64 bits
+(`Z3Solver.sext_at`). The mask comes first, because a value can hold bits above its width
+(`0x1ff` as `s8` is `-1`). Two rules differ between the IR and SMT-LIB:
+
+- `Z.quot _ 0` is 0, but `bvsdiv` by zero is -1 or 1. `SmtBitSDiv` carries the same
+  zero guard as `SmtBitDiv` (EXCEPTION 2).
+- `Z.rem x 0` is `x`, and `bvsrem s 0` is `s`. `SmtBitSRem` needs no guard.
+
+The `signed:` tests in `TestEquality.ml` check each rule in both directions (`F` is SAT
+and verified, `not F` is UNSAT).
 
 ## What equivalence means
 

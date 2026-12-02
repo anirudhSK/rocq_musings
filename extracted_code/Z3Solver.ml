@@ -13,7 +13,10 @@ type var_tracker = Z3.Expr.expr StringMap.t ref
 (* A [CrVal] is a value AND a type tag, so an arith expression lowers to the
    PAIR [(value, tag)]:
 
-     tag 0 = ErrorVal, 1 = UninitVal, 2..5 = IntVal at W8/W16/W32/W64
+     tag 0 = ErrorVal, 1 = UninitVal,
+     2..5 = IntVal at u8/u16/u32/u64, 6..9 = IntVal at s8/s16/s32/s64
+
+   Tags 0..9 need four bits, so [tag_bits] is 4.
 
    Values stay 64-bit and unmasked; only op *results* are masked, mirroring
    [mk_int], so a variable's value may exceed its nominal width -- which is what
@@ -22,23 +25,39 @@ type var_tracker = Z3.Expr.expr StringMap.t ref
    A new constructor must lower its tag as well as its value.  Dropping the tag
    makes [SmtQuery.smt_query_sound_some] false rather than imprecise; see
    SOUNDNESS.md on the type-tag encoding. *)
-let tag_bits = 3
+let tag_bits = 4
 let tag_uninit = 1
 
 let ty_bits (t : CrVal.coq_CrIntType) : int =
-  match t with CrVal.W8 -> 8 | CrVal.W16 -> 16 | CrVal.W32 -> 32 | CrVal.W64 -> 64
+  match t.CrVal.it_width with
+  | CrVal.W8 -> 8 | CrVal.W16 -> 16 | CrVal.W32 -> 32 | CrVal.W64 -> 64
+(* Must agree with [CrVal.tag_of] and [SmtCompile.tag_z]. *)
 let ty_tag (t : CrVal.coq_CrIntType) : int =
-  match t with CrVal.W8 -> 2 | CrVal.W16 -> 3 | CrVal.W32 -> 4 | CrVal.W64 -> 5
+  let base =
+    match t.CrVal.it_width with
+    | CrVal.W8 -> 2 | CrVal.W16 -> 3 | CrVal.W32 -> 4 | CrVal.W64 -> 5 in
+  match t.CrVal.it_signed with Datatypes.Coq_true -> base + 4 | _ -> base
 let tag_to_ty (n : int) : CrVal.coq_CrIntType option =
   match n with
-  | 2 -> Some CrVal.W8 | 3 -> Some CrVal.W16
-  | 4 -> Some CrVal.W32 | 5 -> Some CrVal.W64
+  | 2 -> Some CrVal.u8 | 3 -> Some CrVal.u16
+  | 4 -> Some CrVal.u32 | 5 -> Some CrVal.u64
+  | 6 -> Some CrVal.s8 | 7 -> Some CrVal.s16
+  | 8 -> Some CrVal.s32 | 9 -> Some CrVal.s64
   | _ -> None
 
 let mask_to ctx (bits : int) (ze : Z3.Expr.expr) : Z3.Expr.expr =
   if bits >= 64 then ze
   else Z3.BitVector.mk_and ctx ze
          (Z3.BitVector.mk_numeral ctx (string_of_int ((1 lsl bits) - 1)) 64)
+
+(* [signed_at ty] on a 64-bit value: keep the low [bits] bits, then
+   sign-extend them back to 64 bits.  The 64-bit result read as signed is
+   exactly [CrVal.signed_at].  The extract comes first, so high bits above
+   the width (for example 0x1ff as s8) cannot change the sign. *)
+let sext_at ctx (bits : int) (ze : Z3.Expr.expr) : Z3.Expr.expr =
+  if bits >= 64 then ze
+  else Z3.BitVector.mk_sign_ext ctx (64 - bits)
+         (Z3.BitVector.mk_extract ctx (bits - 1) 0 ze)
 
 let mk_tag ctx (n : int) = Z3.BitVector.mk_numeral ctx (string_of_int n) tag_bits
 let tag_eq ctx t n = Z3.Boolean.mk_eq ctx t (mk_tag ctx n)
@@ -51,15 +70,19 @@ let tag_eq ctx t n = Z3.Boolean.mk_eq ctx t (mk_tag ctx n)
    reachable store is affected.
 
    [pack_cell] mirrors [to_cell] on the tag as well as the value: [to_cell]
-   sends an [IntVal] of ANY width to a [u8], so a tag of 2..5 becomes 2, while
+   sends an [IntVal] of ANY type (signed ones too) to a [u8], so a tag of
+   2..9 becomes 2, while
    [UninitVal] (1) and [ErrorVal] (0) pass through.  Getting that wrong would
    leave the lowering claiming a cell is a [u64] whose value had been truncated
    to eight bits, which is not a [CrVal] the semantics can produce. *)
 let val_bits = 8
 let cell_bits = tag_bits + val_bits
 let pack_cell ctx v t =
-  let is_int = Z3.BitVector.mk_uge ctx t (mk_tag ctx 2) in
-  let t' = Z3.Boolean.mk_ite ctx is_int (mk_tag ctx (ty_tag CrVal.W8)) t in
+  let is_int =
+    Z3.Boolean.mk_and ctx
+      [Z3.BitVector.mk_uge ctx t (mk_tag ctx 2);
+       Z3.BitVector.mk_ule ctx t (mk_tag ctx 9)] in
+  let t' = Z3.Boolean.mk_ite ctx is_int (mk_tag ctx (ty_tag CrVal.u8)) t in
   Z3.BitVector.mk_concat ctx t' (Z3.BitVector.mk_extract ctx (val_bits - 1) 0 v)
 let cell_value ctx c =
   Z3.BitVector.mk_zero_ext ctx (64 - val_bits)
@@ -191,6 +214,9 @@ let collect_arr_lens (expr : SmtExpr.coq_SmtBoolExpr) : unit =
     | SmtExpr.SmtBitAnd (_, e1, e2) | SmtExpr.SmtBitOr (_, e1, e2)
     | SmtExpr.SmtBitXor (_, e1, e2) | SmtExpr.SmtBitMul (_, e1, e2)
     | SmtExpr.SmtBitDiv (_, e1, e2) | SmtExpr.SmtBitMod (_, e1, e2) -> arith e1; arith e2
+    | SmtExpr.SmtBitSDiv (_, e1, e2) | SmtExpr.SmtBitSRem (_, e1, e2) ->
+        arith e1; arith e2
+    | SmtExpr.SmtSignExt (_, e1) -> arith e1
     | SmtExpr.SmtBitNot e1 -> arith e1
     | SmtExpr.SmtBitSlice (_, _, e1) -> arith e1
     | SmtExpr.SmtBitsToInt bits -> Stdlib.List.iter boolean (Shim.listify_coq_list bits)
@@ -204,6 +230,7 @@ let collect_arr_lens (expr : SmtExpr.coq_SmtBoolExpr) : unit =
     | SmtExpr.SmtBoolNot e1 -> boolean e1
     | SmtExpr.SmtBoolAnd (e1, e2) | SmtExpr.SmtBoolOr (e1, e2) -> boolean e1; boolean e2
     | SmtExpr.SmtBoolEq (e1, e2) | SmtExpr.SmtBoolLt (e1, e2) -> arith e1; arith e2
+    | SmtExpr.SmtBoolSLt (_, e1, e2) -> arith e1; arith e2
     | SmtExpr.SmtArrEq (_, a1, a2) -> mem a1; mem a2
   and mem (e : SmtExpr.coq_SmtArrExpr) : unit =
     if fresh seen_m (Obj.repr e) then
@@ -296,6 +323,13 @@ let rec lower_bool (expr : SmtExpr.coq_SmtBoolExpr) (ctx : Z3.context) (vars : v
       Z3.Boolean.mk_eq ctx (lower_arith a1 ctx vars) (lower_arith a2 ctx vars)
   | SmtExpr.SmtBoolLt (a1, a2) ->
       Z3.BitVector.mk_ult ctx (lower_arith a1 ctx vars) (lower_arith a2 ctx vars)
+  (* [signed_at ty a < signed_at ty b].  [sext_at] keeps the low bits of
+     [ty] and sign-extends them, so a 64-bit [bvslt] gives the same order. *)
+  | SmtExpr.SmtBoolSLt (ty, a1, a2) ->
+      let w = ty_bits ty in
+      Z3.BitVector.mk_slt ctx
+        (sext_at ctx w (lower_arith a1 ctx vars))
+        (sext_at ctx w (lower_arith a2 ctx vars))
   | SmtExpr.SmtBoolVar name ->
       let name_str = Shim.coq_str_to_str name in
       let bit = get_var ctx vars name_str 1 in
@@ -333,6 +367,32 @@ and lower_arith (expr : SmtExpr.coq_SmtArithExpr) (ctx : Z3.context) (vars : var
       bin (fun z1 z2 ->
         Z3.Boolean.mk_ite ctx (Z3.Boolean.mk_eq ctx z2 (bv64 "0"))
           (bv64 "0") (Z3.BitVector.mk_udiv ctx z1 z2)) e1 e2
+  (* Signed nodes.  Each operand is [signed_at ty _]: keep the low bits of
+     [ty] and sign-extend them to 64 ([sext_at]).  The result is the 64-bit
+     two's-complement of the [Z] answer, which is [mask_width W64].
+
+     [SmtBitSDiv] is [Z.quot]: it rounds toward zero, like [bvsdiv].  But
+     [Z.quot _ 0] is 0, where [bvsdiv] by zero is -1 or 1, so the same
+     guard as EXCEPTION 2 applies.  [s8(-128) / -1] is 128 in [Z]; after
+     sign extension [bvsdiv] also gives 128 at 64 bits, so the two agree.
+
+     [SmtBitSRem] is [Z.rem]: the sign follows the dividend, like [bvsrem].
+     [Z.rem x 0] is [x], and SMT-LIB defines [bvsrem s 0] as [s], so this
+     node needs no guard. *)
+  | SmtExpr.SmtBitSDiv (ty, e1, e2) ->
+      let w = ty_bits ty in
+      bin (fun z1 z2 ->
+        let s1 = sext_at ctx w z1 and s2 = sext_at ctx w z2 in
+        Z3.Boolean.mk_ite ctx (Z3.Boolean.mk_eq ctx s2 (bv64 "0"))
+          (bv64 "0") (Z3.BitVector.mk_sdiv ctx s1 s2)) e1 e2
+  | SmtExpr.SmtBitSRem (ty, e1, e2) ->
+      let w = ty_bits ty in
+      bin (fun z1 z2 ->
+        Z3.BitVector.mk_srem ctx (sext_at ctx w z1) (sext_at ctx w z2))
+        e1 e2
+  (* [mk_int u64 (signed_at ty a)]. *)
+  | SmtExpr.SmtSignExt (ty, e) ->
+      sext_at ctx (ty_bits ty) (lower_arith e ctx vars)
   | SmtExpr.SmtBitNot e -> Z3.BitVector.mk_not ctx (lower_arith e ctx vars)
   | SmtExpr.SmtConditional (c, e1, e2) ->
       Z3.Boolean.mk_ite ctx (lower_bool c ctx vars)
@@ -402,8 +462,11 @@ let to_vmap (m : Z3.Model.model) (acc : Shim.coq_ValueMap)
   | Some var_str ->
     let tag =
       match StringMap.find_opt name !tag_vars with
-      | None -> ty_tag CrVal.W64
-      | Some t -> (match num t with Some ts -> int_of_string ts | None -> ty_tag CrVal.W64) in
+      | None -> ty_tag CrVal.u64
+      | Some t ->
+          (match num t with
+           | Some ts -> int_of_string ts
+           | None -> ty_tag CrVal.u64) in
     let cv =
       match tag_to_ty tag with
       | Some ty -> CrVal.IntVal (Shim.str_to_coq_uint64 var_str, ty)

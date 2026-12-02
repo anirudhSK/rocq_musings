@@ -27,11 +27,16 @@ let modn (m : CrIdentifiers.coq_ModuleName) : string = Printf.sprintf "m%d" (pos
 let region (r : CrIdentifiers.coq_MemRegion) : string = Printf.sprintf "r%d" (pos_id r)
 let label (l : CrIdentifiers.coq_ParserStateLabel) : string = Printf.sprintf "l%d" (pos_id l)
 
-(* [CrVal.coq_CrIntType] is transparently [CrVal.coq_CrWidth] (singleton
-   record, constructor [mkCrIntType] erased), so no [it_width] projection. *)
+(* [CrVal.coq_CrIntType] is a record of a width and a signedness flag.
+   Print "u" or "s" for the flag, then the number of bits. *)
 let ty_str (t : CrVal.coq_CrIntType) : string =
-  match t with
-  | CrVal.W8 -> "u8" | CrVal.W16 -> "u16" | CrVal.W32 -> "u32" | CrVal.W64 -> "u64"
+  let sign =
+    match t.CrVal.it_signed with Datatypes.Coq_true -> "s" | _ -> "u" in
+  let bits =
+    match t.CrVal.it_width with
+    | CrVal.W8 -> "8" | CrVal.W16 -> "16"
+    | CrVal.W32 -> "32" | CrVal.W64 -> "64" in
+  sign ^ bits
 
 let binop_str (f : CrTransformer.coq_BinaryOp) : string =
   match f with

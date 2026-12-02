@@ -52,11 +52,17 @@ let bytes_of_hex (h : string) : int Stdlib.List.t =
       go (i + 2) (b :: acc) in
   go 0 []
 
+(* The type of a seeded memory cell: "8".."64" are unsigned, and
+   "s8".."s64" are signed. *)
 let width_of = function
-  | "8"  -> CrVal.W8
-  | "16" -> CrVal.W16
-  | "32" -> CrVal.W32
-  | _    -> CrVal.W64
+  | "8"  -> CrVal.u8
+  | "16" -> CrVal.u16
+  | "32" -> CrVal.u32
+  | "s8"  -> CrVal.s8
+  | "s16" -> CrVal.s16
+  | "s32" -> CrVal.s32
+  | "s64" -> CrVal.s64
+  | _    -> CrVal.u64
 
 (* The declarations come back as an extracted Coq list, not an OCaml one. *)
 let rec of_coq_list = function

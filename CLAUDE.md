@@ -42,6 +42,8 @@ First two need `(cd translation/p2c/build && make rocq p4test)`.
 
 **Sexp encoding** (`CrTypeIF.ml`): `net_edges` is hand-written as an explicit edge list (derived converters would stub as `<fun>`). `positive`/`nat`/`Z` emit decimal and accept decimal or Coq encoding. `sc_pattern` (`list bool`) uses derived converters — plain `Coq_cons` chain, NOT `0b` literals (that sugar was removed in `1a04afc`). Pattern is **MSB-first** (`bits_to_Z` folds head as high bit); front-ends build the chain from the LSB out.
 
+**Integer types** (`CrTypeIF.ml`): `CrIntType` is a record `{it_width; it_signed}`, but its sexp converter is hand-written so a type stays one atom. `W8..W64` are unsigned (the front ends emit these), `S8..S64` are signed. Do not switch it back to a derived converter: that writes the record form and breaks every `.ir` fixture.
+
 **`run_net`**: runs a program concretely. One-shot: `run_net <prog.ir> [<region>:<off>:<width>:<val> ...]`. `--serve` mode: co-process for external tests (used by `translation/ect/tests/irrunner.py`). Not part of `EqCheck`.
 
 **`fuzz_tss`**: priorities must be DISTINCT in 1..254 (255 = "no match" sentinel). Filters are generated around a witness packet — do not change to independent draws (the `--mutate` expect test measures this). Do not delete the `--prec` test (coverage number, not a verdict).
@@ -90,7 +92,7 @@ First two need `(cd translation/p2c/build && make rocq p4test)`.
 **Do not inline the `cstep_*`/`lcstep_*` split back to direct `compile_bool` calls** — a structural fixpoint over a DAG visits shared subterms once per PATH.
 
 **`compile_correct` is `Qed`** with no axioms. Two invariants a change to `SmtCompile.v` must preserve:
-- The `reps` induction carries tag ∈ 0..5 (not just any word).
+- The `reps` induction carries tag ∈ 0..9 (not just any word).
 - `SmtCellVal`/`SmtCellTag`/`SmtStCell` carry an `is_int_tag` guard on their index.
 
 **`solve` checks `lcb` and refuses a query that fails it** (guards the `smt_arr_len` = `arr_len` agreement hypothesis).
@@ -131,7 +133,7 @@ First two need `(cd translation/p2c/build && make rocq p4test)`.
 - **A write to a key not already in the map is DROPPED symbolically.** Two seeds close this: headers via `collect_write_headers`, transformer state via `force_keys` over `collect_module_state_targets`. `force_keys` must not set the default.
 - **Initial header map seeded with the whole network header interface** (`collect_write_headers`). Do not simplify to `PMap.init`.
 - Header seeding: extracted headers get `SmtCast u64 ty (SmtVarVal "hdr_<h>")`/`mk_int ty 0`; transformer-only headers get `SmtUninit`/`UninitVal`. Split by `collect_header_types`. Names are UNPREFIXED (both programs share one variable per header).
-- Arith expressions compile to `(value, tag)` pairs in `SmtCompile.v`. Tag encoding: 0=ErrorVal, 1=UninitVal, 2..5=W8/W16/W32/W64. `regions_wf` pins array cells to u8 tag — do not normalise inside `SmtArrSel` instead.
+- Arith expressions compile to `(value, tag)` pairs in `SmtCompile.v`. Tag encoding: 0=ErrorVal, 1=UninitVal, 2..5=u8/u16/u32/u64, 6..9=s8/s16/s32/s64 (`Z3Solver.tag_bits` = 4). `regions_wf` pins array cells to u8 tag — do not normalise inside `SmtArrSel` instead.
 - `TestEquality.ml`'s `witness:` tests are the guard on the lowering and `solve` plumbing. Add one when adding an expression form.
 
 Update `SOUNDNESS.md` alongside any proof work.

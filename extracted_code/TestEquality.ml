@@ -535,7 +535,7 @@ let svar s = SmtExpr.SmtArithVar (Shim.str_to_coq_str s)
 let avar s len = SmtExpr.SmtArrVar (Shim.str_to_coq_str s, u64 len)
 (* [cast] of a non-[IntVal] is [ErrorVal] (CrVal.v), so this is an error
    literal -- the language has none, and [SmtUninit] is not one. *)
-let err_lit = SmtExpr.SmtCast (CrVal.W8, CrVal.W16, SmtExpr.SmtUninit)
+let err_lit = SmtExpr.SmtCast (CrVal.u8, CrVal.u16, SmtExpr.SmtUninit)
 
 let witness name (e : SmtExpr.coq_SmtBoolExpr) =
   match Z3Solver.solve e with
@@ -575,7 +575,8 @@ let%expect_test "witness: a memory cell cannot be left non-integer" =
      and two programs testing opposite ways were reported different on a
      machine state that cannot occur. *)
   witness "cell-error"
-    (SmtExpr.SmtBoolEq (SmtExpr.SmtArrSel (avar "a" 4, konst 0 CrVal.W64), err_lit));
+    (SmtExpr.SmtBoolEq
+       (SmtExpr.SmtArrSel (avar "a" 4, konst 0 CrVal.u64), err_lit));
   [%expect {| cell-error: UNSAT |}]
 
 let%expect_test "witness: a cell read back is the cell that is there" =
@@ -584,8 +585,8 @@ let%expect_test "witness: a cell read back is the cell that is there" =
      while [SmtArrSel] sees normalised ones -- if those two disagree, Z3 finds
      a difference that the reconstruction cannot represent. *)
   let a = avar "a" 4 in
-  let sel0 = SmtExpr.SmtArrSel (a, konst 0 CrVal.W64) in
-  let stored = SmtExpr.SmtArrSt (a, konst 0 CrVal.W64, sel0) in
+  let sel0 = SmtExpr.SmtArrSel (a, konst 0 CrVal.u64) in
+  let stored = SmtExpr.SmtArrSt (a, konst 0 CrVal.u64, sel0) in
   witness "noop-store"
     (SmtExpr.SmtBoolNot (SmtExpr.SmtArrEq (Shim.int_to_coq_nat 4, a, stored)));
   [%expect {| noop-store: UNSAT |}]
@@ -606,7 +607,7 @@ let%expect_test "witness: an out-of-bounds read is ErrorVal, not a cell" =
   witness "oob-select"
     (SmtExpr.SmtBoolNot
        (SmtExpr.SmtBoolEq
-          (SmtExpr.SmtArrSel (avar "a" 4, konst 4 CrVal.W64), err_lit)));
+          (SmtExpr.SmtArrSel (avar "a" 4, konst 4 CrVal.u64), err_lit)));
   [%expect {| oob-select: UNSAT |}]
 
 let%expect_test "witness: an out-of-bounds write leaves the region alone" =
@@ -615,7 +616,7 @@ let%expect_test "witness: an out-of-bounds write leaves the region alone" =
      differ at index 4 -- which [SmtArrEq]'s [mk_eq] lowering DOES see, unlike
      the old per-cell conjunction over 0..3. *)
   let a = avar "a" 4 in
-  let stored = SmtExpr.SmtArrSt (a, konst 4 CrVal.W64, konst 7 CrVal.W8) in
+  let stored = SmtExpr.SmtArrSt (a, konst 4 CrVal.u64, konst 7 CrVal.u8) in
   witness "oob-store"
     (SmtExpr.SmtBoolNot (SmtExpr.SmtArrEq (Shim.int_to_coq_nat 4, a, stored)));
   [%expect {| oob-store: UNSAT |}]
@@ -816,3 +817,198 @@ let%expect_test "ebpf-se katran cls_pktcntr: the control flag reaches the output
    minutes.  Both halves of that -- the refusal and the cost -- are TODO.md
    1.6, which is about replacing the slot mapping with an uninterpreted
    function. *)
+
+(* ===================================================================== *)
+(* Signed integers.                                                      *)
+(*                                                                       *)
+(* Each fact F is checked in two directions with [witness]:              *)
+(*   witness (not F)  must be UNSAT: Z3 says F always holds.             *)
+(*   witness F        must be SAT and verified: Rocq agrees with Z3.     *)
+(* The inputs use bit patterns whose signed and unsigned meanings        *)
+(* differ, so a lowering that ignores signedness gives a wrong line.     *)
+(* ===================================================================== *)
+
+let kstr s ty = SmtExpr.SmtArithConst (Shim.str_to_coq_uint64 s, ty)
+let eq a b = SmtExpr.SmtBoolEq (a, b)
+let lt a b = SmtExpr.SmtBoolLt (a, b)
+let bnot f = SmtExpr.SmtBoolNot f
+let both name f =
+  witness (name ^ " (holds)") f;
+  witness (name ^ " (negated)") (bnot f)
+
+let%expect_test "signed: order reads the sign bit" =
+  both "u8 255<1" (bnot (lt (konst 255 CrVal.u8) (konst 1 CrVal.u8)));
+  both "s8 255<1" (lt (konst 255 CrVal.s8) (konst 1 CrVal.s8));
+  both "s8 1<255" (bnot (lt (konst 1 CrVal.s8) (konst 255 CrVal.s8)));
+  both "s16 ffff<1" (lt (konst 0xffff CrVal.s16) (konst 1 CrVal.s16));
+  both "s32 ffffffff<1"
+    (lt (konst 0xffffffff CrVal.s32) (konst 1 CrVal.s32));
+  both "s64 max<1"
+    (lt (kstr "18446744073709551615" CrVal.s64) (konst 1 CrVal.s64));
+  [%expect {|
+    u8 255<1 (holds): SAT, witness verified
+    u8 255<1 (negated): UNSAT
+    s8 255<1 (holds): SAT, witness verified
+    s8 255<1 (negated): UNSAT
+    s8 1<255 (holds): SAT, witness verified
+    s8 1<255 (negated): UNSAT
+    s16 ffff<1 (holds): SAT, witness verified
+    s16 ffff<1 (negated): UNSAT
+    s32 ffffffff<1 (holds): SAT, witness verified
+    s32 ffffffff<1 (negated): UNSAT
+    s64 max<1 (holds): SAT, witness verified
+    s64 max<1 (negated): UNSAT
+    |}]
+
+let%expect_test "signed: division and remainder" =
+  let div ty a b = SmtExpr.SmtBitDiv (ty, a, b) in
+  let md ty a b = SmtExpr.SmtBitMod (ty, a, b) in
+  let s8 n = konst n CrVal.s8 and u8 n = konst n CrVal.u8 in
+  (* -13 / 3 = -4 (0xfc), -13 % 3 = -1 (0xff) *)
+  both "s8 -13/3" (eq (div CrVal.s8 (s8 243) (s8 3)) (s8 0xfc));
+  both "s8 -13%3" (eq (md CrVal.s8 (s8 243) (s8 3)) (s8 0xff));
+  (* the minimum value divided by -1 wraps *)
+  both "s8 -128/-1" (eq (div CrVal.s8 (s8 0x80) (s8 0xff)) (s8 0x80));
+  (* zero divisor: the IR rule, not the Z3 rule *)
+  both "s8 5/0" (eq (div CrVal.s8 (s8 5) (s8 0)) (s8 0));
+  both "s8 -5/0" (eq (div CrVal.s8 (s8 0xfb) (s8 0)) (s8 0));
+  both "s8 5%0" (eq (md CrVal.s8 (s8 5) (s8 0)) (s8 5));
+  both "s8 -5%0" (eq (md CrVal.s8 (s8 0xfb) (s8 0)) (s8 0xfb));
+  both "u8 253/2" (eq (div CrVal.u8 (u8 253) (u8 2)) (u8 126));
+  [%expect {|
+    s8 -13/3 (holds): SAT, witness verified
+    s8 -13/3 (negated): UNSAT
+    s8 -13%3 (holds): SAT, witness verified
+    s8 -13%3 (negated): UNSAT
+    s8 -128/-1 (holds): SAT, witness verified
+    s8 -128/-1 (negated): UNSAT
+    s8 5/0 (holds): SAT, witness verified
+    s8 5/0 (negated): UNSAT
+    s8 -5/0 (holds): SAT, witness verified
+    s8 -5/0 (negated): UNSAT
+    s8 5%0 (holds): SAT, witness verified
+    s8 5%0 (negated): UNSAT
+    s8 -5%0 (holds): SAT, witness verified
+    s8 -5%0 (negated): UNSAT
+    u8 253/2 (holds): SAT, witness verified
+    u8 253/2 (negated): UNSAT
+    |}]
+
+let%expect_test "signed: casts extend from the source sign bit" =
+  let cast f t e = SmtExpr.SmtCast (f, t, e) in
+  both "s8 -1 -> s16"
+    (eq (cast CrVal.s8 CrVal.s16 (konst 255 CrVal.s8))
+       (konst 0xffff CrVal.s16));
+  both "s8 -1 -> u16"
+    (eq (cast CrVal.s8 CrVal.u16 (konst 255 CrVal.s8))
+       (konst 0xffff CrVal.u16));
+  both "u8 255 -> s16"
+    (eq (cast CrVal.u8 CrVal.s16 (konst 255 CrVal.u8))
+       (konst 0xff CrVal.s16));
+  both "u16 255 -> s8"
+    (eq (cast CrVal.u16 CrVal.s8 (konst 255 CrVal.u16))
+       (konst 0xff CrVal.s8));
+  both "s8 -1 -> s64"
+    (eq (cast CrVal.s8 CrVal.s64 (konst 255 CrVal.s8))
+       (kstr "18446744073709551615" CrVal.s64));
+  [%expect {|
+    s8 -1 -> s16 (holds): SAT, witness verified
+    s8 -1 -> s16 (negated): UNSAT
+    s8 -1 -> u16 (holds): SAT, witness verified
+    s8 -1 -> u16 (negated): UNSAT
+    u8 255 -> s16 (holds): SAT, witness verified
+    u8 255 -> s16 (negated): UNSAT
+    u16 255 -> s8 (holds): SAT, witness verified
+    u16 255 -> s8 (negated): UNSAT
+    s8 -1 -> s64 (holds): SAT, witness verified
+    s8 -1 -> s64 (negated): UNSAT
+    |}]
+
+let%expect_test "signed: mixed signedness is a type error" =
+  both "u8<s8 is false"
+    (bnot (lt (konst 255 CrVal.u8) (konst 1 CrVal.s8)));
+  both "s8<u8 is false"
+    (bnot (lt (konst 1 CrVal.s8) (konst 255 CrVal.u8)));
+  both "u8+s8 is ErrorVal"
+    (eq (SmtExpr.SmtBitAdd
+           (CrVal.u8, konst 1 CrVal.u8, konst 1 CrVal.s8))
+       err_lit);
+  [%expect {|
+    u8<s8 is false (holds): SAT, witness verified
+    u8<s8 is false (negated): UNSAT
+    s8<u8 is false (holds): SAT, witness verified
+    s8<u8 is false (negated): UNSAT
+    u8+s8 is ErrorVal (holds): SAT, witness verified
+    u8+s8 is ErrorVal (negated): UNSAT
+    |}]
+
+let%expect_test "signed: a free variable with high bits set" =
+  (* A variable can hold bits above its width (for example 0x1ff as s8).
+     The IR masks before it reads the sign bit.  For every x:
+       x <s 0   iff   (x & 0x80) = 0x80
+     If x is not an s8, both sides are false.  A lowering that reads
+     bit 63 instead of bit 7 makes the negation SAT. *)
+  let x = svar "x" in
+  let neg = lt x (konst 0 CrVal.s8) in
+  let top =
+    eq (SmtExpr.SmtBitAnd (CrVal.s8, x, konst 0x80 CrVal.s8))
+      (konst 0x80 CrVal.s8) in
+  let iff a b =
+    SmtExpr.SmtBoolOr (SmtExpr.SmtBoolAnd (a, b),
+                       SmtExpr.SmtBoolAnd (bnot a, bnot b)) in
+  witness "s8 sign iff top bit (negated)" (bnot (iff neg top));
+  (* SAT witnesses: the model must decode x with a signed tag, or
+     [eval_smt_bool] rejects it.  s64 is tag 9, which needs 4 bits. *)
+  witness "s8 var below zero" neg;
+  witness "s64 var below zero" (lt x (konst 0 CrVal.s64));
+  [%expect {|
+    s8 sign iff top bit (negated): UNSAT
+    s8 var below zero: SAT, witness verified
+    s64 var below zero: SAT, witness verified
+    |}]
+
+let%expect_test "signed: a store makes every integer a byte" =
+  (* [to_cell] sends an IntVal of any type to u8, so a stored s64 reads
+     back as the u8 of its low byte.  The cell tag goes through
+     [pack_cell]; tag 9 does not fit in the old 3-bit field. *)
+  let a = avar "a" 4 in
+  let st = SmtExpr.SmtArrSt (a, konst 0 CrVal.u64,
+                             konst 0x1ff CrVal.s64) in
+  let back = SmtExpr.SmtArrSel (st, konst 0 CrVal.u64) in
+  both "s64 store -> u8 byte" (eq back (konst 0xff CrVal.u8));
+  [%expect {|
+    s64 store -> u8 byte (holds): SAT, witness verified
+    s64 store -> u8 byte (negated): UNSAT
+    |}]
+
+let%expect_test "signed: an equivalence that holds only for signed" =
+  (* x / -1 and 0 - x agree at s8 for every x, including -128.
+     At u8, 255 is not -1, so the same pair differs. *)
+  let sd = get_program "../test/signed_neg_div.out" in
+  let ss = get_program "../test/signed_neg_sub.out" in
+  let ud = get_program "../test/unsigned_neg_div.out" in
+  let us = get_program "../test/unsigned_neg_sub.out" in
+  print_equiv (SmtQuery.equivalence_checker_cr_dsl sd ss);
+  print_equiv (SmtQuery.equivalence_checker_cr_dsl ud us);
+  [%expect {|
+    Equivalent
+    NotEquivalent
+    |}]
+
+let%expect_test "signed: IR type tokens round-trip" =
+  let toks = ["W8"; "W16"; "W32"; "W64"; "S8"; "S16"; "S32"; "S64"] in
+  Stdlib.List.iter (fun s ->
+      let t = CrTypeIF.CrVal.coq_CrIntType_of_sexp (Sexp.Atom s) in
+      Printf.printf "%s -> %s\n" s
+        (Sexp.to_string (CrTypeIF.CrVal.sexp_of_coq_CrIntType t)))
+    toks;
+  [%expect {|
+    W8 -> W8
+    W16 -> W16
+    W32 -> W32
+    W64 -> W64
+    S8 -> S8
+    S16 -> S16
+    S32 -> S32
+    S64 -> S64
+    |}]
